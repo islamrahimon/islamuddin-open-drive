@@ -1,0 +1,258 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ISLAMUDDIN OPEN DRIVE</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#08111b;color:white;font-family:Arial}
+#menu{position:fixed;inset:0;background:linear-gradient(#07111dcc,#07111d),#123;z-index:10;overflow:auto;text-align:center;padding:22px}
+h1{color:#00eaff;letter-spacing:2px}
+button,select{background:#101f31;color:#fff;border:1px solid #00eaff;padding:12px;border-radius:10px;margin:5px;font-weight:bold}
+button:disabled{opacity:.35}
+#game{display:none}
+#hud{position:fixed;top:8px;left:8px;z-index:4;background:#06111dcc;padding:12px;border-radius:12px;font-size:13px}
+#speed{font-size:30px;color:#00ffff;font-weight:bold}
+#gear{font-size:20px;color:#ffd54f}
+#controls{position:fixed;bottom:10px;left:0;width:100%;display:flex;justify-content:space-around;align-items:center;z-index:5}
+#controls button{width:65px;height:65px;border-radius:50%;padding:3px;background:#081a2ddd}
+#controls .pedal{height:75px;background:#005d47}
+#top{position:fixed;top:8px;right:5px;z-index:5}
+#mission{position:fixed;top:110px;left:8px;background:#091729cc;padding:8px;font-size:12px}
+</style>
+</head>
+<body>
+
+<div id="menu">
+<h1>🚘 OPEN DRIVE WORLD</h1>
+<p>ISLAMUDDIN • 3D EXPLORER</p>
+<h3>Choose Environment</h3>
+<button onclick="chooseWorld('village')">🏡 Village</button>
+<button onclick="chooseWorld('desert')">🏜 Desert</button>
+<button onclick="chooseWorld('highway')">🛣 Highway</button>
+<button onclick="chooseWorld('mountain')">⛰ Mountain</button>
+<p id="worldname">Village</p>
+<h3>Level Selection</h3>
+<div id="levels"></div>
+<p>Locked levels unlock by completing previous stages.</p>
+<button onclick="startGame()">▶ ENTER VEHICLE</button>
+</div>
+
+<div id="game">
+<div id="hud">
+<div id="speed">0 km/h</div>
+<div id="gear">Gear: P</div>
+<div id="rpm">RPM: 800</div>
+<div id="distance">Distance: 0 m</div>
+<div id="leveltxt">Level 1</div>
+</div>
+
+<div id="mission">📷 Wildlife discovery: 0 / 3</div>
+
+<div id="top">
+<button onclick="cameraMode()">CAM</button>
+<button onclick="steeringToggle()">STEER</button>
+<button onclick="showMenu()">MENU</button>
+</div>
+
+<div id="controls">
+<button id="left">◀</button>
+<button onclick="changeGear()">GEAR</button>
+<button id="brake" class="pedal">BRAKE</button>
+<button id="gas" class="pedal">GAS</button>
+<button id="right">▶</button>
+<button onclick="photo()">📷</button>
+</div>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+let world="village",level=1;
+let unlocked=Number(localStorage.getItem("unlock")||1);
+let steering=true,cam=0;
+let gas=0,brake=0,turn=0;
+let velocity=0,gear=0,dist=0;
+let car,scene,camera,renderer;
+let animals=[],worldObjects=[];
+let found=0,active=false;
+let roadObjects=[];
+let maxSpeed=1.4;
+
+const gears=["P","R","N","D"];
+const names={village:"Village",desert:"Desert",highway:"Highway",mountain:"Mountain"};
+
+function chooseWorld(w){
+ world=w;
+ document.getElementById("worldname").textContent=names[w];
+}
+function buildLevels(){
+ let html="";
+ for(let i=1;i<=8;i++){
+ html+=`<button ${i>unlocked?'disabled':''} onclick="selectLevel(${i})">Level ${i} ${i>unlocked?'🔒':'🔓'}</button>`;
+ }
+ document.getElementById("levels").innerHTML=html;
+}
+function selectLevel(n){level=n;buildLevels()}
+buildLevels();
+
+function startGame(){
+ document.getElementById("menu").style.display="none";
+ document.getElementById("game").style.display="block";
+ if(!renderer)init3D();
+ resetWorld();
+ active=true;
+}
+function showMenu(){
+ active=false;
+ document.getElementById("game").style.display="none";
+ document.getElementById("menu").style.display="block";
+ buildLevels();
+}
+
+function init3D(){
+ scene=new THREE.Scene();
+ camera=new THREE.PerspectiveCamera(70,innerWidth/innerHeight,.1,1000);
+ renderer=new THREE.WebGLRenderer({antialias:true});
+ renderer.setSize(innerWidth,innerHeight);
+ renderer.setPixelRatio(Math.min(devicePixelRatio,2));
+ document.body.appendChild(renderer.domElement);
+
+ scene.add(new THREE.HemisphereLight(0xffffff,0x586044,2));
+ let sun=new THREE.DirectionalLight(0xffffff,2);
+ sun.position.set(20,40,10);scene.add(sun);
+
+ car=new THREE.Group();scene.add(car);
+ const body=new THREE.Mesh(new THREE.BoxGeometry(2,0.8,4.3),new THREE.MeshStandardMaterial({color:0xc80024,metalness:.5,roughness:.25}));
+ body.position.y=.8;car.add(body);
+ const cabin=new THREE.Mesh(new THREE.BoxGeometry(1.55,.85,2),new THREE.MeshStandardMaterial({color:0x182f43,metalness:.3}));
+ cabin.position.set(0,1.45,-.3);car.add(cabin);
+ for(let x of [-1,1])for(let z of [-1.4,1.4]){
+ let wheel=new THREE.Mesh(new THREE.CylinderGeometry(.4,.4,.3,16),new THREE.MeshStandardMaterial({color:0x111111}));
+ wheel.rotation.z=Math.PI/2;wheel.position.set(x,.4,z);car.add(wheel);
+ }
+ window.addEventListener("resize",()=>{
+ camera.aspect=innerWidth/innerHeight;
+ camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight);
+ });
+ animate();
+}
+
+function clearWorld(){
+ for(let o of worldObjects)scene.remove(o);
+ worldObjects=[];animals=[];
+}
+function addBox(w,h,d,col,x,y,z){
+ let o=new THREE.Mesh(new THREE.BoxGeometry(w,h,d),new THREE.MeshStandardMaterial({color:col}));
+ o.position.set(x,y,z);scene.add(o);worldObjects.push(o);return o;
+}
+function resetWorld(){
+ clearWorld();dist=0;found=0;velocity=0;gear=3;
+ car.position.set(0,0,5);
+ let ground=world==="desert"?0xc7a36a:world===
+"mountain"?0x70866b:0x5aab51;
+ addBox(500,.2,1000,ground,0,-.2,-400);
+ addBox(14,.1,1000,0x393939,0,0,-400);
+
+ for(let z=25;z>-950;z-=12){
+ addBox(.18,.05,5,0xffffff,0,.08,z);
+ }
+
+ for(let z=0;z>-900;z-=25){
+ for(let side of [-1,1]){
+ let x=side*(13+Math.random()*12);
+ if(world===
+"mountain"){
+ addBox(15,20,20,0x697a64,x,9,z);
+ }else{
+ addBox(.7,3,.7,0x704321,x,1.5,z);
+ let tree=addBox(3,4,3,0x187c32,x,4,z);
+ }
+ if(world===
+"village"&&Math.random()<.45){
+ addBox(6,4,7,0xd9b37c,x,2,z-9);
+ addBox(7,2,8,0x963c25,x,5,z-9);
+ }
+ }
+ if(z%100===0){
+ let animal=new THREE.Group();
+ let a=new THREE.Mesh(new THREE.BoxGeometry(1.7,1,2),new THREE.MeshStandardMaterial({color:Math.random()<.5?0xffffff:0x986039}));
+ animal.add(a);a.position.y=.8;
+ let head=new THREE.Mesh(new THREE.BoxGeometry(.65,.65,.6),a.material);
+ head.position.set(.9,1.1,-.5);animal.add(head);
+ animal.position.set(Math.random()<.5?-7:7,0,z);
+ scene.add(animal);animals.push(animal);worldObjects.push(animal);
+ }
+ }
+ camera.position.set(0,4,13);
+}
+function changeGear(){
+ gear=(gear+1)%4;
+ document.getElementById("gear").textContent="Gear: "+gears[gear];
+}
+function steeringToggle(){
+ steering=!steering;
+ document.getElementById("mission").textContent=steering?"Steering enabled":"Steering disabled";
+}
+function cameraMode(){cam=(cam+1)%3}
+function photo(){
+ let near=animals.some(a=>a.position.distanceTo(car.position)<18);
+ if(near){found++;document.getElementById("mission").textContent="📷 Wildlife discovery: "+found+" / 3";}
+ else document.getElementById("mission").textContent="Move closer to wildlife for discovery";
+ if(found>=3){
+ unlocked=Math.max(unlocked,level+1);
+ unlocked=Math.min(8,unlocked);
+ localStorage.setItem("unlock",unlocked);
+ document.getElementById("mission").textContent="🌟 Level complete! Next level unlocked.";
+ buildLevels();
+ }
+}
+function hold(id,down,up){
+ let e=document.getElementById(id);
+ e.addEventListener("pointerdown",ev=>{ev.preventDefault();down()});
+ ["pointerup","pointercancel","pointerleave"].forEach(t=>e.addEventListener(t,up));
+}
+hold("gas",()=>gas=1,()=>gas=0);
+hold("brake",()=>brake=1,()=>brake=0);
+hold("left",()=>turn=-1,()=>turn=0);
+hold("right",()=>turn=1,()=>turn=0);
+
+function animate(){
+ requestAnimationFrame(animate);
+ if(!renderer)return;
+
+ if(active){
+ let forward=gear===3?1:gear===1?-1:0;
+ velocity+=gas*.018*forward;
+ velocity-=brake*.04;
+ velocity*=.993;
+ velocity=Math.max(-.65,Math.min(maxSpeed,velocity));
+
+ if(steering)car.position.x+=turn*.045*Math.abs(velocity);
+ car.position.x=Math.max(-6,Math.min(6,car.position.x));
+ car.rotation.y=-turn*.08*velocity;
+
+ car.position.z-=velocity;
+ dist+=Math.abs(velocity);
+ // scenery scroll
+ for(let o of worldObjects){
+ o.position.z+=velocity;
+ if(o.position.z>25)o.position.z-=950;
+ }
+ camera.position.lerp(new THREE.Vector3(
+ car.position.x*(cam===2?1:.4),
+ cam===1?2.1:4.5,
+ car.position.z+(cam===1?1:cam===2?15:11)
+ ),.08);
+ camera.lookAt(car.position.x,1,car.position.z-10);
+
+ document.getElementById("speed").textContent=Math.round(Math.abs(velocity)*110)+" km/h";
+ document.getElementById("rpm").textContent="RPM: "+Math.round(800+Math.abs(velocity)*4500);
+ document.getElementById("distance").textContent="Distance: "+Math.floor(dist)+" m";
+ document.getElementById("leveltxt").textContent="Level "+level+" • "+names[world];
+ }
+ renderer.render(scene,camera);
+}
+</script>
+</body>
+</html>
